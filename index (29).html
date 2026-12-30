@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Today’s Reading</title>
+<style>
+:root{--red:#b91c1c;--navy:#1b2a5e;--tan:#ecdccb;--sky:#a9dcf7}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{font:17px/1.4 Georgia,"Times New Roman",serif;color:var(--navy);background:#dde3ea}
+#app{max-width:430px;height:100%;margin:auto;background:#fff;display:flex;flex-direction:column}
+main{flex:1;overflow-y:auto;padding:calc(14px + env(safe-area-inset-top)) 18px 0;display:flex;flex-direction:column;gap:10px}
+main>*{flex-shrink:0}
+h1{font-weight:400;font-size:28px}h2{font-size:19px;margin-top:10px}
+input,textarea{font:inherit;width:100%;padding:10px;border:1px solid #99a;border-radius:8px}
+button{font:inherit;cursor:pointer;background:var(--navy);color:#fff;border:0;border-radius:8px;padding:8px 14px}
+button.link{background:none;color:var(--navy);text-decoration:underline;padding:4px}
+.card{background:var(--red);color:#fff;border-radius:12px;padding:8px 14px;display:flex;align-items:center;gap:8px}
+.card button{background:none;flex:1;text-align:left;padding:6px 0;font:20px sans-serif}
+.card input{width:24px;height:24px;accent-color:#222}
+.row{display:flex;gap:8px;align-items:center}.row>span{flex:1}
+.verse{flex:1;min-height:130px;margin:0 -18px;padding:24px;display:flex;flex-direction:column;justify-content:center;text-align:center;font-size:20px;background:radial-gradient(ellipse,var(--sky),#fff 75%)}
+.verse cite{font:normal 15px Georgia;text-align:right;margin-top:8px}
+.scene{margin:0 -18px}
+.book{position:relative;width:62%;height:120px;margin-left:-10px;padding:11px 11px 11px 0;background:#8e2f20;border:3px solid #5d1b12;border-left:0;border-radius:0 18px 18px 0;box-shadow:inset 0 0 0 3px #c4705a;perspective:400px}
+.pages{position:relative;height:100%;border-radius:0 9px 9px 0;overflow:hidden}
+.pages,.leaf{background:repeating-linear-gradient(#fff3 0 1px,#0000 1px 4px),var(--gold,#c9a85c)}
+.turned{position:absolute;top:0;bottom:0;right:0;background:#fff2;border-left:4px solid #6b4a17;box-shadow:inset 8px 0 10px #0004}
+.leaf{position:absolute;top:0;bottom:0;width:30px;transform-origin:right;animation:turn .8s ease-in-out forwards}
+@keyframes turn{to{transform:rotateY(180deg);opacity:.3}}
+@media(prefers-reduced-motion:reduce){.leaf{display:none}}
+.table{background:var(--tan);text-align:center;padding:6px 18px;border-top:5px solid #d3bda6}
+.table b{display:block;font-size:23px}.table small{display:block;text-align:left;font-size:15px}
+nav{display:flex;background:var(--navy);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;padding:12px;border-radius:0;opacity:.6}nav button.on{opacity:1}
+svg{width:28px;height:28px;fill:none;stroke:#fff;stroke-width:1.8}
+.c{border-bottom:1px solid #dde;padding:8px 0;overflow-wrap:anywhere}.reply{margin-left:22px}
+meter{width:100%;height:16px}
+#msg{color:var(--red)}
+</style>
+</head>
+<body>
+<div id="app"><main id="view"></main><nav id="nav" hidden></nav></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// 1. Paste your project's URL and anon (publishable) key here. Never the service_role key.
+const URL_ = 'https://yohltfgxhiiaxfmrjtpo.supabase.co', KEY = 'sb_publishable_3-YdDuTO5vTExvfSmyI1Ag_23wsgQX-';
+const DOMAIN = '@users.bibleapp.app'; // hidden stand-in so people only type a username
+
+const db = supabase.createClient(URL_, KEY);
+const $ = s => document.querySelector(s), view = $('#view');
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const ymd = (d = new Date()) => new Date(d - d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const dayNum = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+let me, plan, days = [], offset = 0, tab = 'home', lastPct = null;
+
+async function q(req){ const {data, error} = await req; if (error) { alert(error.message); throw error; } return data; }
+async function all(make){ let out = [], page; do { page = await q(make().range(out.length, out.length+999)); out.push(...page); } while (page.length === 1000); return out; }
+
+// Gold page-edge texture, drawn once
+const cv = document.createElement('canvas'); cv.width = cv.height = 90; const cx = cv.getContext('2d');
+for (let x=0;x<90;x++) for (let y=0;y<90;y++){ cx.fillStyle = `hsl(${40+Math.random()*10} 55% ${42+Math.random()*40}%)`; cx.fillRect(x,y,1,1); }
+document.documentElement.style.setProperty('--gold', `url(${cv.toDataURL()})`);
+
+function authScreen(){
+  $('#nav').hidden = true;
+  view.innerHTML = `<h1>Today’s Reading</h1><input id="u" placeholder="Username" autocapitalize="none" autocomplete="username">
+  <input id="p" type="password" placeholder="Password (6+ characters)"><button id="in">Log in</button><button id="up" class="link">Create account</button><p id="msg"></p>`;
+  const go = async signup => {
+    const u = $('#u').value.trim().toLowerCase(), password = $('#p').value;
+    if (!/^[a-z0-9_]{3,20}$/.test(u)) return $('#msg').textContent = 'Username: 3–20 letters, numbers or _';
+    const creds = {email: u + DOMAIN, password};
+    const {error} = signup ? await db.auth.signUp(creds) : await db.auth.signInWithPassword(creds);
+    if (error) $('#msg').textContent = error.message; else start();
+  };
+  $('#in').onclick = () => go(false); $('#up').onclick = () => go(true);
+}
+
+async function start(){
+  const {data:{session}} = await db.auth.getSession();
+  if (!session) return authScreen();
+  me = await q(db.from('profiles').select().eq('id', session.user.id).single());
+  plan = (await q(db.from('plans').select().lte('start_date', ymd()).order('start_date',{ascending:false}).order('id',{ascending:false}).limit(1)))[0];
+  days = plan ? await all(() => db.from('plan_days').select().eq('plan_id', plan.id).order('day')) : [];
+  $('#nav').hidden = false; show(tab);
+}
+
+async function stats(uid){
+  if (!plan) return {pct:0, streak:0, done:[]};
+  const done = await all(() => db.from('progress').select('day,passage,done_on').eq('user_id', uid).eq('plan_id', plan.id).order('day').order('passage'));
+  const total = days.reduce((n,d) => n + d.passages.length, 0);
+  const dates = new Set(done.map(r => r.done_on)), d = new Date();
+  if (!dates.has(ymd(d))) d.setDate(d.getDate()-1);
+  let streak = 0; while (dates.has(ymd(d))) { streak++; d.setDate(d.getDate()-1); }
+  return {pct: total ? Math.floor(100*done.length/total) : 0, streak, done};
+}
+
+async function home(){
+  const s = await stats(me.id), verses = await q(db.from('verses').select().order('id'));
+  const today = plan ? dayNum(plan.start_date, ymd()) + 1 : 0, n = today + offset;
+  const list = days.find(d => d.day === n)?.passages || [];
+  const v = verses.length ? verses[dayNum('2026-01-01', ymd()) % verses.length] : {body:'Seek ye first the kingdom of God', ref:'Matthew 6:33'};
+  const turned = s.pct;
+  view.innerHTML = `<h1>${offset ? 'Day '+n : 'Today’s Reading'}</h1>
+  ${list.map((p,i) => `<div class="card"><button data-c="${i}" aria-label="Comments on ${esc(p)}">${esc(p)}</button><input type="checkbox" data-i="${i}" aria-label="Mark ${esc(p)} read" ${s.done.some(r=>r.day===n&&r.passage===p)?'checked':''}></div>`).join('') || '<p>No reading for this day.</p>'}
+  <div class="row"><button class="link" id="prev">Earlier day</button><span></span>${offset?'<button class="link" id="next">Later day</button>':''}</div>
+  <blockquote class="verse">“${esc(v.body)}”<cite>- ${esc(v.ref)}</cite></blockquote>
+  <div class="scene"><div class="book" role="img" aria-label="Bible, ${s.pct}% of pages turned"><div class="pages"><div class="turned" style="width:${turned}%;${turned?'':'display:none'}"></div>${lastPct!==null && s.pct>lastPct ? '<div class="leaf" style="left:20%"></div>':''}</div></div>
+  <div class="table"><b>You are ${s.pct}% complete</b><small>${s.streak} day${s.streak===1?'':'s'} straight</small></div></div>`;
+  lastPct = s.pct;
+  $('#prev').onclick = () => { if (n > 1) { offset--; home(); } };
+  if (offset) $('#next').onclick = () => { offset++; home(); };
+  view.querySelectorAll('[data-c]').forEach(b => b.onclick = () => comments(list[b.dataset.c]));
+  view.querySelectorAll('[data-i]').forEach(b => b.onchange = async () => {
+    const row = {user_id:me.id, plan_id:plan.id, day:n, passage:list[b.dataset.i]};
+    await q(b.checked ? db.from('progress').upsert({...row, done_on:ymd()}) : db.from('progress').delete().match(row));
+    home();
+  });
+}
+
+async function comments(passage, parent = null){
+  const rows = await q(db.from('comments').select('*, profiles(username)').eq('passage', passage).order('created_at'));
+  const item = (c, cls='') => `<div class="c ${cls}"><b>${esc(c.profiles.username)}</b> ${esc(c.body)}<div>${cls?'':`<button class="link" data-r="${c.id}">Reply</button>`}${c.user_id===me.id||me.is_admin?`<button class="link" data-d="${c.id}">Delete</button>`:''}</div></div>`;
+  view.innerHTML = `<button class="link" id="back">Back</button><h1>${esc(passage)}</h1>
+  ${rows.filter(c=>!c.parent_id).map(c => item(c) + rows.filter(r=>r.parent_id===c.id).map(r=>item(r,'reply')).join('')).join('') || '<p>No comments yet. Start the conversation.</p>'}
+  <textarea id="t" maxlength="1000" placeholder="${parent?'Write a reply':'Write a comment (mention a verse if you like)'}"></textarea><button id="post">${parent?'Post reply':'Post comment'}</button>`;
+  $('#back').onclick = () => show('home');
+  $('#post').onclick = async () => { const body = $('#t').value.trim(); if (!body) return; await q(db.from('comments').insert({passage, body, parent_id:parent})); comments(passage); };
+  view.querySelectorAll('[data-r]').forEach(b => b.onclick = async () => { await comments(passage, +b.dataset.r); $('#t').focus(); });
+  view.querySelectorAll('[data-d]').forEach(b => b.onclick = async () => { await q(db.from('comments').delete().eq('id', b.dataset.d)); comments(passage); });
+}
+
+async function friends(){
+  const rows = await q(db.from('friends').select());
+  const other = r => r.requester === me.id ? r.addressee : r.requester;
+  const people = rows.length ? await q(db.from('profiles').select().in('id', rows.map(other))) : [];
+  const html = await Promise.all(rows.map(async (r,i) => {
+    const name = esc(people.find(p => p.id === other(r)).username);
+    const remove = `<button class="link" data-x="${i}">Remove</button>`;
+    if (r.accepted) { const s = await stats(other(r)); return `<div class="c"><div class="row"><span><b>${name}</b></span>${remove}</div><meter max="100" value="${s.pct}"></meter>${s.pct}% complete, ${s.streak} days straight</div>`; }
+    return `<div class="c row"><span><b>${name}</b> ${r.addressee===me.id?'wants to be friends':'(request sent)'}</span>${r.addressee===me.id?`<button data-a="${i}">Accept</button>`:''}${remove}</div>`;
+  }));
+  view.innerHTML = `<h1>Friends</h1><div class="row"><input id="f" placeholder="Friend’s username" autocapitalize="none"><button id="add">Add</button></div>${html.join('') || '<p>Add a friend to see their progress.</p>'}`;
+  $('#add').onclick = async () => {
+    const p = await q(db.from('profiles').select('id').eq('username', $('#f').value.trim().toLowerCase()).maybeSingle());
+    if (!p || p.id === me.id) return alert('No other user with that name.');
+    await q(db.from('friends').insert({requester:me.id, addressee:p.id})); friends();
+  };
+  const match = i => ({requester:rows[i].requester, addressee:rows[i].addressee});
+  view.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => { await q(db.from('friends').update({accepted:true}).match(match(b.dataset.a))); friends(); });
+  view.querySelectorAll('[data-x]').forEach(b => b.onclick = async () => { await q(db.from('friends').delete().match(match(b.dataset.x))); friends(); });
+}
+
+function settings(){
+  view.innerHTML = `<h1>Settings</h1><p>Signed in as <b>${esc(me.username)}</b></p><button id="out">Log out</button>` + (me.is_admin ? `
+  <h2>Upload a Bible plan</h2><input id="pn" placeholder="Plan name"><label>Start date<input id="pd" type="date" value="${ymd()}"></label>
+  <input id="pf" type="file" accept=".txt,.csv" aria-label="Plan file"><textarea id="pt" rows="5" placeholder="One day per line, passages split by ;&#10;Genesis 1-3; Psalm 1&#10;Genesis 4-6; Psalm 2"></textarea><button id="ps">Upload plan</button>
+  <h2>Upload front-screen verses</h2><input id="vf" type="file" accept=".txt,.csv" aria-label="Verse file"><textarea id="vt" rows="5" placeholder="One per line: verse text | reference"></textarea><button id="vs">Upload verses</button>` : '');
+  $('#out').onclick = async () => { await db.auth.signOut(); tab='home'; offset=0; lastPct=null; authScreen(); };
+  if (!me.is_admin) return;
+  for (const [f,t] of [['#pf','#pt'],['#vf','#vt']]) $(f).onchange = async e => $(t).value = await e.target.files[0].text();
+  const lines = id => $(id).value.split('\n').map(l => l.trim()).filter(Boolean);
+  $('#ps').onclick = async () => {
+    const list = lines('#pt').map(l => [...new Set(l.split(';').map(x=>x.trim()).filter(Boolean))]);
+    const name = $('#pn').value.trim(), start_date = $('#pd').value;
+    if (!name || !start_date || !list.length) return alert('Add a name, start date and readings.');
+    const p = await q(db.from('plans').insert({name, start_date}).select().single());
+    await q(db.from('plan_days').insert(list.map((passages,i) => ({plan_id:p.id, day:i+1, passages}))));
+    alert(`Uploaded ${list.length} days.`); start();
+  };
+  $('#vs').onclick = async () => {
+    const list = lines('#vt').map(l => { const [body, ref] = l.split('|').map(x=>x.trim()); return {body, ref}; });
+    if (!list.length || list.some(v => !v.body || !v.ref)) return alert('Each line needs: verse | reference');
+    await q(db.from('verses').insert(list)); alert(`Uploaded ${list.length} verses.`); $('#vt').value = '';
+  };
+}
+
+const icons = {home:'M3 12 12 4l9 8M6 10v10h12V10', friends:'M12 11a3 3 0 100-6 3 3 0 000 6M6 19c0-7 12-7 12 0M5 12a2 2 0 100-4M19 12a2 2 0 100-4M2 18q0-4 3-4M22 18q0-4-3-4', settings:'M12 9a3 3 0 100 6 3 3 0 000-6M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3'};
+function show(t){
+  tab = t;
+  $('#nav').innerHTML = Object.entries(icons).map(([k,d]) => `<button class="${k===t?'on':''}" data-t="${k}" aria-label="${k}"><svg viewBox="0 0 24 24"><path d="${d}"/></svg></button>`).join('');
+  document.querySelectorAll('[data-t]').forEach(b => b.onclick = () => show(b.dataset.t));
+  ({home, friends, settings})[t]();
+}
+start();
+</script>
+</body>
+</html>
