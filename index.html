@@ -15,15 +15,15 @@ main>*{flex-shrink:0}h1{font-weight:400;font-size:28px}h2{font-size:19px;margin-
 input,textarea,select{font:inherit;width:100%;padding:10px;border:1px solid #99a;border-radius:8px}
 button{font:inherit;cursor:pointer;background:#1b2a5e;color:#fff;border:0;border-radius:8px;padding:8px 14px;transition:transform .1s}button:active{transform:scale(.94)}
 button.link{background:none;color:#1b2a5e;text-decoration:underline;padding:4px}
-.card{background:#b91c1c;color:#fff;border-radius:12px;padding:8px 14px;display:flex;align-items:center;gap:8px}
+.card{background:#b91c1c;color:#fff;border-radius:12px;padding:4px 14px;display:flex;align-items:center;gap:8px}
 .card button{background:none;flex:1;text-align:left;padding:6px 0;font:20px sans-serif}.card input{width:24px;height:24px}
 .row{display:flex;gap:8px;align-items:center}.row>span{flex:1}
-.verse{flex:1 0 auto;min-height:120px;margin:0 -18px;padding:12px 28px;display:flex;flex-direction:column;justify-content:center;text-align:center;font-size:19px;position:relative;z-index:1}
+.verse{flex:1 0 auto;min-height:84px;margin:0 -18px;padding:6px 28px;display:flex;flex-direction:column;justify-content:center;text-align:center;font-size:19px;position:relative;z-index:2}
 .verse cite{font-size:15px;text-align:right}
 .scene{margin:0 -18px;text-align:center}.scene>b,.scene>b~*{position:relative}
 .scene>b{display:block;font-size:23px;background:#ecdccb;padding-top:4px;border-top:4px solid #d3bda6}
 .scene small{display:block;background:#ecdccb;padding:0 0 6px;font-size:15px}
-.book{display:block;width:100%;aspect-ratio:36/30;margin-top:-36.1%;position:relative;pointer-events:none}#test{padding-top:36%}
+.book{display:block;width:100%;aspect-ratio:360/384;margin:-55.6% 0 -3.9%;position:relative;z-index:1;pointer-events:none}#test{padding-top:20%;overflow:hidden}h1,.card,.row{position:relative;z-index:2}
 nav{display:flex;background:#1b2a5e;padding-bottom:env(safe-area-inset-bottom)}nav button{flex:1;padding:12px;border-radius:0;opacity:.55}nav button.on{opacity:1}
 svg{width:28px;height:28px;fill:none;stroke:#fff;stroke-width:1.8;vertical-align:middle}
 .av{width:36px;height:36px;border-radius:50%;stroke:none;fill:#fff;flex:none}
@@ -99,93 +99,136 @@ async function choose(){
   });
 }
 
-function bible(f, prev){
-  requestAnimationFrame(() => document.querySelectorAll('canvas[data-new]').forEach(c => { c.removeAttribute('data-new'); playBook(c, +c.dataset.f, +c.dataset.p); }));
-  return `<canvas class="book" data-new data-f="${f}" data-p="${prev ?? f}" role="img" aria-label="Bible, ${Math.floor(f*100)}% read"></canvas>`;
+const books = {}; // what each Bible is showing, kept across screen redraws
+function bible(f, prev, key = 'home'){
+  requestAnimationFrame(() => document.querySelectorAll('canvas[data-new]').forEach(c => { c.removeAttribute('data-new'); playBook(c, +c.dataset.f, +c.dataset.p, c.dataset.k); }));
+  return `<canvas class="book" data-new data-k="${key}" data-f="${f}" data-p="${prev ?? f}" role="img" aria-label="Bible, ${Math.floor(f*100)}% read"></canvas>`;
 }
 
 // Side view. One continuous shape: covers and spine move together, so nothing snaps
-function playBook(cv, f, prev){
-  const dpr = window.devicePixelRatio || 1, g = cv.getContext('2d'), X = 180, Y = 158, L = 166, K = .72, UP = 130;
-  cv.width = 360*dpr; cv.height = 300*dpr; g.scale(dpr, dpr); g.lineCap = g.lineJoin = 'round';
+function playBook(cv, f, prev, key){
+  const dpr = window.devicePixelRatio || 1, g = cv.getContext('2d'), X = 180, Y = 158, L = 166, UP = 200;
+  cv.width = 360*dpr; cv.height = 384*dpr; g.scale(dpr, dpr); g.lineCap = g.lineJoin = 'round';
   const clamp = v => Math.min(1, Math.max(0, v)), mix = (a,b,t) => a+(b-a)*t;
   const ease = t => t*t*t*(t*(t*6-15)+10); // starts and lands gently
   const line = (pts, color, w) => { g.beginPath(); pts.forEach((p,i) => i ? g.lineTo(...p) : g.moveTo(...p)); g.strokeStyle = color; g.lineWidth = w; g.stroke(); };
-  const thick = share => Math.min(1, share*200)*4 + share*30;
-  // open-book profile: down into the gutter, a full swell, then easing toward the fore-edge
-  const height = (d, h, open) => {
-    const rise = 1 - Math.pow(1-clamp(d/52), 2.6), fall = ease(clamp((d-44)/(L-44)));
-    return mix(h, rise*(h*(1.3-.45*fall) + 10*(1-fall)*Math.min(1,h/4)), open);
+  // Three rigid parts: cover, spine (as wide as the book is thick), cover. Paper never stretches.
+  const S = 32, N = 40, ds = L/N;
+  const geometry = (o, sh) => {
+    const phi = sh > 0 ? sh*Math.PI/2 : (1-o)*Math.PI/2;
+    let A, B;
+    if (sh > 0) { B = [X+S/2, Y]; A = [B[0]-S*Math.cos(phi), Y-S*Math.sin(phi)]; }
+    else { A = [X-S/2, Y]; B = [A[0]+S*Math.cos(phi), Y-S*Math.sin(phi)]; }
+    const n = [(sh > 0 ? 1 : -1)*Math.sin(phi), -Math.cos(phi)];
+    return {A, B, flat: Math.cos(phi), root: u => [mix(A[0],B[0],u)+6*n[0], mix(A[1],B[1],u)+6*n[1]]};
   };
-  const stack = (dir, share, open) => {
-    const h = thick(share); if (h < .3) return;
-    const n = Math.max(1, Math.round(h/1.7));
-    for (let i = 0; i <= n; i++) {
-      const end = L - i/n*5;
-      const pts = [0,3,6,10,15,21,28,36,45,57,72,90,112,138,end].map(d => [X+dir*d, Y-6-height(d, h*i/n, open)]);
-      line(pts, i === n ? '#fffaf0' : i%2 ? '#d8bd7c' : '#f6e8bf', 2.2);
-    }
-  };
-  const sheet = (t, cur) => {
-    const e = ease(t), N = 30, air = Math.sin(Math.PI*t);
-    let x = X, up = 0; const pts = [[X,Y-6]];
+  // a resting page: leaves its place on the spine and settles at its depth in the stack
+  const rest = (m, dir, u) => {
+    const [rx,ry] = m.root(u), h = S*(dir < 0 ? u : 1-u), pts = [[rx,ry]];
+    let x = rx, y = ry;
     for (let i = 1; i <= N; i++) {
-      const d = L*i/N, a = clamp((Math.PI*(1-e) + air*(1-.6*t)*Math.pow(i/N,1.4))/Math.PI)*Math.PI;
-      x += Math.cos(a)*L/N; up += Math.sin(a)*L/N*K;
-      const lift = mix(height(d,thick(1-cur),1), height(d,thick(cur),1), e) * (1-.6*air);
-      pts.push([x, Y-6-up-lift]);
+      const d = i*ds, rise = 1-Math.pow(1-clamp(d/50), 2.2), crown = .09*h*Math.sin(Math.PI*clamp((d-12)/110))*m.flat;
+      const dy = Math.max(-ds*.95, Math.min(ds*.95, mix(ry, Y-6*m.flat-h, rise) - crown - y));
+      x += dir*Math.sqrt(ds*ds-dy*dy); y += dy; pts.push([x,y]);
     }
-    line(pts, '#b59f72', 3.2); line(pts, '#fffaf0', 2);
+    return pts;
   };
-  const cover = (a, y) => {
-    const end = [X+Math.cos(a)*(L+7), y-Math.sin(a)*(L+7)*K];
-    line([[X,y],end], '#3d1f0e', 10); line([[X,y-1.5],[end[0],end[1]-1.5]], '#80502e', 4);
+  const stack = (m, dir, from, to) => {
+    const h = S*(to-from); if (h < .2) return;
+    const top = rest(m, dir, dir < 0 ? to : from), bottom = rest(m, dir, dir < 0 ? from : to);
+    g.beginPath(); [...top, ...bottom.slice().reverse()].forEach((p,i) => i ? g.lineTo(...p) : g.moveTo(...p));
+    g.closePath();
+    const paper = g.createLinearGradient(X, 0, X+dir*L, 0);
+    [[0,'#c9ae78'],[.1,'#f1dfb0'],[.42,'#fffdf4'],[.68,'#f6e7bc'],[.93,'#dcbc70'],[1,'#a98231']].forEach(c => paper.addColorStop(...c));
+    g.fillStyle = paper; g.fill(); // solid block, so no gaps
+    const n = Math.max(1, Math.round(h/3));
+    for (let i = 1; i < n; i++) line(rest(m, dir, mix(from,to,i/n)), 'rgba(166,128,56,.45)', .7);
+    line(bottom, '#b08a40', 1.4); line(top, '#fffaf0', 2.4); line(top.slice(9,28), 'rgba(255,255,255,.9)', 1.2);
+    line([top[N], bottom[N]], '#c99f3f', 2);
   };
-  const spine = (y, dir) => {
-    if (Y-y < 1) return; // flat when open
-    for (const [color,w] of [['#3d1f0e',10],['#80502e',3]]) { g.beginPath(); g.moveTo(X,Y); g.quadraticCurveTo(X+dir*Math.min(16,(Y-y)*.45),(Y+y)/2,X,y); g.strokeStyle = color; g.lineWidth = w; g.stroke(); }
+  // the page near the spine leads and the free edge follows; length never changes
+  const sheet = (m, t, cur, forward) => {
+    const u = 1-cur, l = rest(m,-1,u), r = rest(m,1,u), [from,to] = forward ? [l,r] : [r,l];
+    const angle = (p,i) => { const a = Math.atan2(p[i-1][1]-p[i][1], p[i][0]-p[i-1][0]); return a < -Math.PI/2 ? a+2*Math.PI : a; }; // keeps the turn going over the top
+    let [x,y] = l[0]; const pts = [[x,y]];
+    for (let i = 1; i <= N; i++) {
+      const a = mix(angle(from,i), angle(to,i), ease(clamp(t*1.6 - .6*i/N)));
+      x += Math.cos(a)*ds; y -= Math.sin(a)*ds; pts.push([x, Math.min(Y-6, Y-6-(Y-6-y)*(1-.4*Math.sin(Math.PI*t)))]);
+    }
+    line(pts, '#b59f72', 3); line(pts, '#fffaf0', 1.8);
+  };
+  const slab = (p, q) => {
+    const len = Math.hypot(q[0]-p[0], q[1]-p[1]);
+    g.save(); g.translate(...p); g.rotate(Math.atan2(q[1]-p[1], q[0]-p[0]));
+    const skin = g.createLinearGradient(0,-6,0,6);
+    [[0,'#9a6039'],[.35,'#6f3c1f'],[1,'#3a1c0b']].forEach(c => skin.addColorStop(...c));
+    line([[0,0],[len,0]], '#2a1408', 13); line([[0,0],[len,0]], skin, 11);
+    line([[2,-3.6],[len-2,-3.6]], 'rgba(255,225,190,.35)', 1);
+    if (len > 60) { line([[10,1],[len-10,1]], '#cfa54e', .9); line([[len-7,-3],[len-7,4]], '#cfa54e', 1.6); }
+    g.restore();
+  };
+  const cover = (from, a) => slab(from, [from[0]+Math.cos(a)*(L+6), from[1]-Math.sin(a)*(L+6)*.65]);
+  // satin ribbon marking your place, draped over the front cover
+  const bookmark = ([x,y], sway) => {
+    const end = Y+22, w = 5.5, satin = g.createLinearGradient(x-w,0,x+w+4,0);
+    [[0,'#6e0b12'],[.45,'#e0353f'],[.6,'#c11d28'],[1,'#7d0d15']].forEach(c => satin.addColorStop(...c));
+    g.beginPath(); g.moveTo(x-2,y);
+    g.bezierCurveTo(x+7,y+8, x-w-3,Y, x-w+sway,end);
+    g.lineTo(x+sway,end-7); g.lineTo(x+w+sway,end);
+    g.bezierCurveTo(x+w-3,Y, x+13,y+8, x+2,y);
+    g.closePath(); g.fillStyle = satin; g.fill();
   };
   const light = (now, power) => {
-    const y = Y-20, glow = g.createRadialGradient(X,y,0,X,y,175);
-    glow.addColorStop(0, `rgba(255,255,235,${.95*power})`); glow.addColorStop(.3, `rgba(130,205,255,${.6*power})`); glow.addColorStop(1, 'rgba(130,205,255,0)');
-    g.fillStyle = glow;
-    g.beginPath(); g.arc(X,y,175,0,7); g.fill();
-    for (let i = 0; i < 9; i++) { // swaying rays
-      const a = -Math.PI*(.1+.1*i) + Math.sin(now/1700+i*2)*.05, w = .03+.015*Math.sin(now/900+i);
-      g.globalAlpha = .55 + .45*Math.sin(now/1100+i*1.7);
-      g.beginPath(); g.moveTo(X,y); g.arc(X,y,175,a-w,a+w); g.fill();
+    const y = Y-20;
+    const fade = (r, stops) => { const x = g.createRadialGradient(X,y,0,X,y,r); stops.forEach(c => x.addColorStop(...c)); return x; };
+    g.fillStyle = fade(230, [[0,`rgba(235,248,255,${.85*power})`],[.3,`rgba(100,180,255,${.35*power})`],[1,'rgba(100,180,255,0)']]);
+    g.fillRect(X-180, -UP, 360, UP+Y-6);
+    g.fillStyle = fade(250, [[0,'rgba(255,255,255,1)'],[.45,'rgba(130,200,255,.6)'],[1,'rgba(130,200,255,0)']]);
+    for (let i = 0; i < 5; i++) { // a few soft, slow rays
+      const a = -Math.PI*(.22+.14*i) + Math.sin(now/3200+i*2.4)*.06;
+      for (let k = 1; k <= 6; k++) {
+        g.globalAlpha = .035*power;
+        g.beginPath(); g.moveTo(X,y); g.arc(X,y,250,a-.012*k,a+.012*k); g.fill();
+      }
     }
-    for (let i = 0; i < 22; i++) { // sparkles rising from the pages
-      const t = (now/4200 + i*.618)%1, px = X + Math.sin(i*12.9)*(20+120*t), py = y - t*150, r = 1+(i%3)*.6;
-      g.globalAlpha = Math.sin(Math.PI*t)*power;
-      line([[px-r*2,py],[px+r*2,py]], '#4bb4f5', 1); line([[px,py-r*2],[px,py+r*2]], '#4bb4f5', 1);
-      g.fillStyle = '#fff'; g.beginPath(); g.arc(px,py,r,0,7); g.fill();
+    for (let i = 0; i < 6; i++) {
+      const t = (now/8000 + i*.618)%1, px = X + Math.sin(i*12.9)*(25+110*t), py = y - t*200, r = .7+(i%3)*.3;
+      g.globalAlpha = .6*Math.sin(Math.PI*t)*power;
+      g.fillStyle = '#fff'; g.shadowColor = '#4bb4f5'; g.shadowBlur = 6; g.beginPath(); g.arc(px,py,r,0,7); g.fill(); g.shadowBlur = 0;
     }
     g.globalAlpha = 1;
   };
   const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
-  if (still) prev = f;
-  const o0 = +(prev > 0), o1 = +(f > 0), s0 = +(prev >= 1), s1 = +(f >= 1);
-  const C = 1600, P = f === prev ? 0 : 1800;
-  const first = o1 > o0 || s1 < s0, last = o1 < o0 || s1 > s0;
-  const pAt = first ? C*.55 : 0, zAt = pAt + P*.65; // phases overlap, so motion never stops
-  const start = performance.now();
+  const st = books[key] ||= {from:prev, to:prev, cur:prev, o:+(prev>0), sh:+(prev>=1), t0:-1e9, wait:0};
+  let last = performance.now();
   const frame = now => {
-    const ms = Math.max(0, now - start);
-    const a = first ? ease(clamp(ms/C)) : 0, p = P ? clamp((ms-pAt)/P) : 1, z = last ? ease(clamp((ms-zAt)/C)) : 0;
-    const o = o1 > o0 ? a : o1 < o0 ? 1-z : o1, sh = s1 < s0 ? 1-a : s1 > s0 ? z : s1;
-    const cur = mix(prev, f, ease(p)), top = Y-9-thick(1), ly = mix(Y, top, sh), ry = mix(top, Y, o);
-    g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,360,300); g.translate(0,UP);
+    if (f !== st.to) { // start from whatever is on screen right now
+      st.wait = st.sh > 0 && f < 1 ? 1200 : st.o < 1 ? 700 : 0;
+      st.from = st.cur; st.to = f; st.t0 = now;
+    }
+    const step = still ? 1 : Math.min(50, Math.max(0, now-last))/1500; last = now;
+    const toward = (v, goal) => v < goal ? Math.min(goal, v+step) : Math.max(goal, v-step);
+    const age = still ? 1e9 : now - st.t0 - st.wait;
+    st.cur = mix(st.from, st.to, ease(clamp(age/1500)));
+    // cover opens first; it only swings shut once the last pages have landed
+    if (st.sh === 0) st.o = toward(st.o, +(f > 0 || st.cur > .002));
+    if (st.o === 1) st.sh = toward(st.sh, +(f >= 1 && (still || age > 1100)));
+    const o = ease(st.o), sh = ease(st.sh), cur = st.cur, m = geometry(o, sh);
+    g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,360,384); g.translate(0,UP);
     light(still ? 2000 : now, .3 + .7*o*(1-sh));
-    if (sh < .5) { cover(Math.PI*(1-sh), ly); spine(ly,-1); }
-    stack(-1, 1-cur, o); stack(1, cur, 1-sh);
-    if (sh >= .5) { cover(Math.PI*(1-sh), ly); spine(ly,-1); }
-    cover(Math.PI*(1-o), ry); spine(ry,1);
-    if (o >= 1 && sh <= 0) line([[X,Y-5],[X+2,Y+10]], '#a51d1d', 4);
-    if (P && p > 0 && p < 1) for (let i = 0; i < 5; i++) { const t = clamp((p - i*.09)/.64); if (t > 0 && t < 1) sheet(f > prev ? t : 1-t, cur); }
-    if (!still && (cv.isConnected || ms < 100)) requestAnimationFrame(frame);
+    const leftA = Math.PI*(1-sh), rightA = Math.PI*(1-o);
+    stack(m, -1, 0, 1-cur); stack(m, 1, 1-cur, 1);
+        if (st.from !== st.to) for (let i = 0; i < 3; i++) {
+      const t = (age - i*220)/1100;
+      if (t > 0 && t < 1) sheet(m, t, cur, st.to > st.from);
+    }
+    if (sh > 0) cover(m.B, 0); else cover(m.A, Math.PI);
+    slab(m.A, m.B);
+    if (sh > 0) cover(m.A, leftA); else cover(m.B, rightA);
+    bookmark(m.root(1-cur), still ? 0 : Math.sin(now/1400)*1.5);
+    if (cv.isConnected && !(still && now > last+1)) requestAnimationFrame(frame);
   };
-  frame(start);
+  frame(last);
 }
 const colors = ['#d9480f','#2b8a3e','#1971c2','#9c36b5','#c2255c','#0b7285','#e67700'];
 const avatar = id => `<svg class="av" viewBox="0 0 36 36" style="background:${colors[[...id].reduce((a,c)=>a+c.charCodeAt(0),0)%7]}"><circle cx="18" cy="13" r="6"/><path d="M7 31c0-15 22-15 22 0z"/></svg>`;
@@ -257,7 +300,7 @@ async function profile(uid, name){
 async function settings(){
   view.innerHTML = `<h1>Settings</h1><p>Signed in as <b>${esc(me.username)}</b></p><button id="mine">My progress</button><button id="out">Log out</button>`;
   $('#mine').onclick = () => profile(me.id, me.username);
-  $('#out').onclick = async () => { await db.auth.signOut(); tab='home'; offset=0; lastF=null; authScreen(); };
+  $('#out').onclick = async () => { await db.auth.signOut(); tab='home'; offset=0; lastF=null; delete books.home; delete books.test; authScreen(); };
   if (!me.is_admin) return;
   const plans = await q(db.from('plans').select().order('name'));
   view.insertAdjacentHTML('beforeend', `<h2>Test the Bible</h2><label>Day <b id="dv">0</b> of 365<input id="day" type="range" max="365" value="0"></label><label>Skipped days <b id="sv">0</b><input id="skip" type="range" max="365" value="0"></label><div class="scene" id="test"></div><h2>Add or edit a plan</h2><select id="ps"><option value="">New plan</option>${plans.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>
@@ -265,7 +308,7 @@ async function settings(){
   <h2>Verses by date</h2><input id="vf" type="file" accept=".txt,.csv"><textarea id="vt" rows="6" placeholder="2027-01-01 | verse text | reference"></textarea><button id="vs">Save verses</button>`);
   let prev = 0;
   const test = () => { const d = +$('#day').value; $('#skip').max = d; const k = +$('#skip').value, f = (d-k)/365; $('#dv').textContent = d; $('#sv').textContent = k;
-    $('#test').innerHTML = bible(f, prev) + `<b>${Math.floor(f*100)}% complete</b>${d-k} days read`; prev = f; };
+    $('#test').innerHTML = bible(f, prev, 'test') + `<b>${Math.floor(f*100)}% complete</b>${d-k} days read`; prev = f; };
   $('#day').onchange = $('#skip').onchange = test; test();
   for (const [f,t] of [['#pf','#pt'],['#vf','#vt']]) $(f).onchange = async e => $(t).value = await e.target.files[0].text();
   const lines = id => $(id).value.split('\n').map(l => l.trim()).filter(Boolean);
