@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Today’s Reading</title>
+<style>
+*{box-sizing:border-box;margin:0;touch-action:pan-y;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input,textarea{-webkit-user-select:text;user-select:text}input[type=range]{touch-action:none;padding:0}
+html,body{position:fixed;inset:0;overflow:hidden;overscroll-behavior:none}
+body{font:17px/1.4 Georgia,serif;color:#1b2a5e;background:#dde3ea}
+#app{max-width:430px;height:100%;margin:auto;background:#fff;display:flex;flex-direction:column}
+main{flex:1;min-height:0;overflow:hidden auto;overscroll-behavior:contain;padding:calc(14px + env(safe-area-inset-top)) 18px 0;display:flex;flex-direction:column;gap:10px}
+main>*{flex-shrink:0}h1{font-weight:400;font-size:28px}h2{font-size:19px;margin-top:10px}
+input,textarea,select{font:inherit;width:100%;padding:10px;border:1px solid #99a;border-radius:8px}
+button{font:inherit;cursor:pointer;background:#1b2a5e;color:#fff;border:0;border-radius:8px;padding:8px 14px;transition:transform .1s}button:active{transform:scale(.94)}
+button.link{background:none;color:#1b2a5e;text-decoration:underline;padding:4px}
+.card{background:#b91c1c;color:#fff;border-radius:12px;padding:4px 14px;display:flex;align-items:center;gap:8px}
+.card button{background:none;flex:1;text-align:left;padding:6px 0;font:20px sans-serif}.card input{width:24px;height:24px}
+.note{position:relative;z-index:2;background:#ecdccb;border:2px solid #cfa54e;border-radius:12px;padding:8px 14px;text-align:center}.note[hidden]{display:none}
+#sheet{position:fixed;inset:0;z-index:20;background:#0008;display:flex;align-items:center;justify-content:center;padding:18px}#sheet>div{background:#fff;border-radius:16px;padding:16px;width:100%;max-width:390px;max-height:100%;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:10px}#sheet>div>*{flex-shrink:0}.row input[type=checkbox]{width:22px;height:22px;flex:none}
+.row{display:flex;gap:8px;align-items:center}.row>span{flex:1}
+.verse{flex:1 0 auto;min-height:84px;margin:0 -18px;padding:6px 28px;display:flex;flex-direction:column;justify-content:center;text-align:center;font-size:19px;position:relative;z-index:2}
+.verse cite{font-size:15px;text-align:right}
+.scene{margin:0 -18px;text-align:center}.scene>b,.scene>b~*{position:relative}
+.scene>b{display:block;font-size:23px;background:#ecdccb;padding-top:4px;border-top:4px solid #d3bda6}
+.scene small{display:block;background:#ecdccb;padding:0 0 6px;font-size:15px}
+.book{display:block;width:100%;aspect-ratio:360/384;margin:-55.6% 0 -3.9%;position:relative;z-index:1;pointer-events:none}#test{padding-top:20%;overflow:hidden}h1,.card,.row{position:relative;z-index:2}
+nav{display:flex;background:#1b2a5e;padding-bottom:env(safe-area-inset-bottom)}nav button{flex:1;padding:12px;border-radius:0;opacity:.55}nav button.on{opacity:1}
+svg{width:28px;height:28px;fill:none;stroke:#fff;stroke-width:1.8;vertical-align:middle}
+.av{width:36px;height:36px;border-radius:50%;stroke:none;fill:#fff;flex:none}
+.msg{display:flex;gap:8px;align-items:flex-start;overflow-wrap:anywhere}.msg>div{background:#b91c1c;color:#fff;border-radius:4px 16px 16px 16px;padding:8px 12px;flex:1;min-width:0}.msg small{display:block;opacity:.8}
+.reply{margin-left:30px}.bar{display:flex;gap:8px;position:sticky;bottom:0;background:#fff;padding:8px 0}
+.c{border-bottom:1px solid #dde;padding:8px 0}meter{width:100%;height:16px}#msg{color:#b91c1c}
+.in>*{animation:rise .35s ease-out both}.in>:nth-child(2){animation-delay:.05s}.in>:nth-child(n+3){animation-delay:.1s}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}}
+@media(prefers-reduced-motion:reduce){.in>*{animation:none}}
+</style>
+</head>
+<body>
+<div id="app"><main id="view"></main><nav id="nav" hidden></nav></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// 1. Paste your project's URL and anon (publishable) key here. Never the service_role key.
+const URL_ = 'https://yohltfgxhiiaxfmrjtpo.supabase.co', KEY = 'sb_publishable_3-YdDuTO5vTExvfSmyI1Ag_23wsgQX-';
+const DOMAIN = '@users.bibleapp.app'; // hidden stand-in so people only type a username
+
+const db = supabase.createClient(URL_, KEY);
+const $ = s => document.querySelector(s), view = $('#view');
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const ymd = (d = new Date()) => new Date(d - d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const dayNum = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+let me, plan, enr, days = [], offset = 0, tab = 'home', lastF = null;
+
+async function q(req){ const {data, error} = await req; if (error) { alert(error.message); throw error; } return data; }
+async function all(make){ let out = [], page; do { page = await q(make().range(out.length, out.length+999)); out.push(...page); } while (page.length === 1000); return out; }
+
+function authScreen(){
+  $('#nav').hidden = true;
+  view.innerHTML = `<h1>Today’s Reading</h1><input id="u" placeholder="Username" autocapitalize="none" autocomplete="username">
+  <input id="p" type="password" placeholder="Password (6+ characters)"><button id="in">Log in</button><button id="up" class="link">Create account</button><p id="msg"></p>`;
+  const go = async signup => {
+    const u = $('#u').value.trim().toLowerCase(), password = $('#p').value;
+    if (!/^[a-z0-9_]{3,20}$/.test(u)) return $('#msg').textContent = 'Username: 3–20 letters, numbers or _';
+    const creds = {email: u + DOMAIN, password};
+    const {error} = signup ? await db.auth.signUp(creds) : await db.auth.signInWithPassword(creds);
+    if (error) $('#msg').textContent = error.message; else start();
+  };
+  $('#in').onclick = () => go(false); $('#up').onclick = () => go(true);
+}
+
+async function start(){
+  const {data:{session}} = await db.auth.getSession();
+  if (!session) return authScreen();
+  me = await q(db.from('profiles').select().eq('id', session.user.id).single());
+  $('#nav').hidden = false; show(tab);
+}
+
+async function stats(uid){
+  const e = (await q(db.from('enrollments').select('*, plans(name,start_date,start_by)').eq('user_id', uid).order('joined_at',{ascending:false}).limit(1)))[0];
+  const d = e ? await all(() => db.from('plan_days').select().eq('plan_id', e.plan_id).order('day')) : [];
+  const rows = await all(() => db.from('progress').select().eq('user_id', uid).order('done_on',{ascending:false}).order('plan_id').order('day').order('passage'));
+  const done = rows.filter(r => r.plan_id === e?.plan_id && d.some(x => x.day === r.day && x.passages.includes(r.passage)));
+  const total = d.reduce((n,x) => n + x.passages.length, 0), f = total ? done.length/total : 0;
+  const dates = new Set(rows.map(r => r.done_on)), t = new Date();
+  if (!dates.has(ymd(t))) t.setDate(t.getDate()-1);
+  let streak = 0; while (dates.has(ymd(t))) { streak++; t.setDate(t.getDate()-1); }
+  return {e, d, done, rows, f, pct: Math.floor(100*f), streak};
+}
+
+let asked = false, swipe = () => {};
+const closeSheet = () => $('#sheet')?.remove();
+function sheet(html){
+  closeSheet();
+  $('#app').insertAdjacentHTML('beforeend', `<div id="sheet"><div><button class="link" id="x">Close</button>${html}</div></div>`);
+  $('#x').onclick = closeSheet;
+}
+async function openPlans(){
+  const all_ = await q(db.from('plans').select('*, plan_days(count)').order('name'));
+  const mine = (await q(db.from('enrollments').select('plan_id').eq('user_id', me.id))).map(x => x.plan_id);
+  const plans = all_.filter(p => p.plan_days[0].count && !mine.includes(p.id));
+  const open = plans.filter(p => (!p.start_date || p.start_date <= ymd()) && (!p.start_by || p.start_by >= ymd()));
+  const next = plans.map(p => p.start_date).filter(d => d > ymd()).sort()[0];
+  const wait = next ? dayNum(ymd(), next) : 0;
+  const by = open.map(p => p.start_by).filter(Boolean).sort()[0];
+  return {open, text: open.length ? (by ? 'Start before '+pretty(by) : 'Choose your plan') : wait ? `Plan starting in ${wait} day${wait===1?'':'s'}` : 'Start a New Year’s plan'};
+}
+function choose(open){
+  sheet(`<h1>Choose carefully!</h1><p>Once you start, you stay with a plan until you finish. Resources are optional; their checkmarks are just for fun.</p>` +
+    open.map((p,i) => `<div class="card"><button data-p="${i}">${esc(p.name)} (${p.plan_days[0].count} days)</button></div>`).join(''));
+  document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => planView(open[b.dataset.p], open));
+}
+// description, day list and resources; checkmarks only once it's your plan
+async function planView(p, open){
+  const d = await all(() => db.from('plan_days').select().eq('plan_id', p.id).order('day'));
+  const s = open ? null : await stats(me.id);
+  const checked = open ? [] : (await q(db.from('resource_checks').select().eq('user_id', me.id).eq('plan_id', p.id))).map(x => x.url);
+  const res = p.resources || [];
+  sheet(`<h1>${esc(p.name)}</h1><p style="white-space:pre-line">${esc(p.description || '')}</p>` +
+    (open ? '<button id="go">Start this plan today</button> <button class="link" id="other">See other plans</button>' : '') +
+    (res.length ? '<h2>Resources (optional)</h2>' + res.map((r,i) => `<div class="c row">${open?'':`<input type="checkbox" data-r="${i}" aria-label="Done" ${checked.includes(r.url)?'checked':''}>`}<span><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a><br>${esc(r.author)}</span></div>`).join('') : '') +
+    '<h2>Days</h2>' + d.map(x => `<div class="c row"><span><b>Day ${x.day}</b> ${x.passages.map(esc).join(', ')}</span>${s && x.passages.every(t => s.done.some(r => r.day===x.day && r.passage===t)) ? '<b aria-label="Read">✓</b>' : ''}</div>`).join(''));
+  if (open) {
+    $('#other').onclick = () => choose(open);
+    $('#go').onclick = async () => {
+      if (!confirm(`Start "${p.name}"? You can't switch until it's finished.`)) return;
+      await q(db.from('enrollments').insert({plan_id:p.id, start_date:ymd()})); closeSheet(); offset = 0; lastF = 0; home();
+    };
+  }
+  document.querySelectorAll('[data-r]').forEach(b => b.onchange = async () => {
+    const row = {user_id:me.id, plan_id:p.id, url:res[b.dataset.r].url};
+    await q(b.checked ? db.from('resource_checks').upsert(row) : db.from('resource_checks').delete().match(row));
+  });
+}
+
+const books = {}; // what each Bible is showing, kept across screen redraws
+function bible(f, prev, key = 'home'){
+  requestAnimationFrame(() => document.querySelectorAll('canvas[data-new]').forEach(c => { c.removeAttribute('data-new'); playBook(c, +c.dataset.f, +c.dataset.p, c.dataset.k); }));
+  return `<canvas class="book" data-new data-k="${key}" data-f="${f}" data-p="${prev ?? f}" role="img" aria-label="Bible, ${Math.floor(f*100)}% read"></canvas>`;
+}
+
+// Side view. One continuous shape: covers and spine move together, so nothing snaps
+function playBook(cv, f, prev, key){
+  const dpr = window.devicePixelRatio || 1, g = cv.getContext('2d'), X = 180, Y = 158, L = 166, UP = 200;
+  cv.width = 360*dpr; cv.height = 384*dpr; g.scale(dpr, dpr); g.lineCap = g.lineJoin = 'round';
+  const clamp = v => Math.min(1, Math.max(0, v)), mix = (a,b,t) => a+(b-a)*t;
+  const ease = t => t*t*t*(t*(t*6-15)+10); // starts and lands gently
+  const line = (pts, color, w) => { g.beginPath(); pts.forEach((p,i) => i ? g.lineTo(...p) : g.moveTo(...p)); g.strokeStyle = color; g.lineWidth = w; g.stroke(); };
+  // Three rigid parts: cover, spine (as wide as the book is thick), cover. Paper never stretches.
+  const S = 32, N = 40, ds = L/N;
+  const geometry = (o, sh) => {
+    const phi = sh > 0 ? sh*Math.PI/2 : (1-o)*Math.PI/2;
+    let A, B;
+    if (sh > 0) { B = [X+S/2, Y]; A = [B[0]-S*Math.cos(phi), Y-S*Math.sin(phi)]; }
+    else { A = [X-S/2, Y]; B = [A[0]+S*Math.cos(phi), Y-S*Math.sin(phi)]; }
+    const n = [(sh > 0 ? 1 : -1)*Math.sin(phi), -Math.cos(phi)];
+    return {A, B, flat: Math.cos(phi), root: u => [mix(A[0],B[0],u)+6*n[0], mix(A[1],B[1],u)+6*n[1]]};
+  };
+  // a resting page: leaves its place on the spine and settles at its depth in the stack
+  const rest = (m, dir, u) => {
+    const [rx,ry] = m.root(u), h = S*(dir < 0 ? u : 1-u), pts = [[rx,ry]];
+    let x = rx, y = ry;
+    for (let i = 1; i <= N; i++) {
+      const d = i*ds, rise = 1-Math.pow(1-clamp(d/50), 2.2), crown = .09*h*Math.sin(Math.PI*clamp((d-12)/110))*m.flat;
+      const dy = Math.max(-ds*.95, Math.min(ds*.95, mix(ry, Y-6*m.flat-h, rise) - crown - y));
+      x += dir*Math.sqrt(ds*ds-dy*dy); y += dy; pts.push([x,y]);
+    }
+    return pts;
+  };
+  const stack = (m, dir, from, to) => {
+    const h = S*(to-from); if (h < .2) return;
+    const top = rest(m, dir, dir < 0 ? to : from), bottom = rest(m, dir, dir < 0 ? from : to);
+    g.beginPath(); [...top, ...bottom.slice().reverse()].forEach((p,i) => i ? g.lineTo(...p) : g.moveTo(...p));
+    g.closePath();
+    const paper = g.createLinearGradient(X, 0, X+dir*L, 0);
+    [[0,'#c9ae78'],[.1,'#f1dfb0'],[.42,'#fffdf4'],[.68,'#f6e7bc'],[.93,'#dcbc70'],[1,'#a98231']].forEach(c => paper.addColorStop(...c));
+    g.fillStyle = paper; g.fill(); // solid block, so no gaps
+    const n = Math.max(1, Math.round(h/3));
+    for (let i = 1; i < n; i++) line(rest(m, dir, mix(from,to,i/n)), 'rgba(166,128,56,.45)', .7);
+    line(bottom, '#b08a40', 1.4); line(top, '#fffaf0', 2.4); line(top.slice(9,28), 'rgba(255,255,255,.9)', 1.2);
+    line([top[N], bottom[N]], '#c99f3f', 2);
+  };
+  // the page near the spine leads and the free edge follows; length never changes
+  const sheet = (m, t, cur, forward) => {
+    const u = 1-cur, l = rest(m,-1,u), r = rest(m,1,u), [from,to] = forward ? [l,r] : [r,l];
+    const angle = (p,i) => { const a = Math.atan2(p[i-1][1]-p[i][1], p[i][0]-p[i-1][0]); return a < -Math.PI/2 ? a+2*Math.PI : a; }; // keeps the turn going over the top
+    let [x,y] = l[0]; const pts = [[x,y]];
+    for (let i = 1; i <= N; i++) {
+      const a = mix(angle(from,i), angle(to,i), ease(clamp(t*1.6 - .6*i/N)));
+      x += Math.cos(a)*ds; y -= Math.sin(a)*ds; pts.push([x, Math.min(Y-6, Y-6-(Y-6-y)*(1-.4*Math.sin(Math.PI*t)))]);
+    }
+    line(pts, '#b59f72', 3); line(pts, '#fffaf0', 1.8);
+  };
+  const slab = (p, q) => {
+    const len = Math.hypot(q[0]-p[0], q[1]-p[1]);
+    g.save(); g.translate(...p); g.rotate(Math.atan2(q[1]-p[1], q[0]-p[0]));
+    const skin = g.createLinearGradient(0,-6,0,6);
+    [[0,'#9a6039'],[.35,'#6f3c1f'],[1,'#3a1c0b']].forEach(c => skin.addColorStop(...c));
+    line([[0,0],[len,0]], '#2a1408', 13); line([[0,0],[len,0]], skin, 11);
+    line([[2,-3.6],[len-2,-3.6]], 'rgba(255,225,190,.35)', 1);
+    if (len > 60) { line([[10,1],[len-10,1]], '#cfa54e', .9); line([[len-7,-3],[len-7,4]], '#cfa54e', 1.6); }
+    g.restore();
+  };
+  const cover = (from, a) => slab(from, [from[0]+Math.cos(a)*(L+6), from[1]-Math.sin(a)*(L+6)*.65]);
+  // satin ribbon marking your place, draped over the front cover
+  const bookmark = ([x,y], sway) => {
+    const end = Y+22, w = 5.5, satin = g.createLinearGradient(x-w,0,x+w+4,0);
+    [[0,'#6e0b12'],[.45,'#e0353f'],[.6,'#c11d28'],[1,'#7d0d15']].forEach(c => satin.addColorStop(...c));
+    g.beginPath(); g.moveTo(x-2,y);
+    g.bezierCurveTo(x+7,y+8, x-w-3,Y, x-w+sway,end);
+    g.lineTo(x+sway,end-7); g.lineTo(x+w+sway,end);
+    g.bezierCurveTo(x+w-3,Y, x+13,y+8, x+2,y);
+    g.closePath(); g.fillStyle = satin; g.fill();
+  };
+  const light = (now, power) => {
+    const y = Y-20;
+    const fade = (r, stops) => { const x = g.createRadialGradient(X,y,0,X,y,r); stops.forEach(c => x.addColorStop(...c)); return x; };
+    g.fillStyle = fade(230, [[0,`rgba(235,248,255,${.85*power})`],[.3,`rgba(100,180,255,${.35*power})`],[1,'rgba(100,180,255,0)']]);
+    g.fillRect(X-180, -UP, 360, UP+Y-6);
+    g.fillStyle = fade(250, [[0,'rgba(255,255,255,1)'],[.45,'rgba(130,200,255,.6)'],[1,'rgba(130,200,255,0)']]);
+    for (let i = 0; i < 5; i++) { // a few soft, slow rays
+      const a = -Math.PI*(.22+.14*i) + Math.sin(now/3200+i*2.4)*.06;
+      for (let k = 1; k <= 6; k++) {
+        g.globalAlpha = .035*power;
+        g.beginPath(); g.moveTo(X,y); g.arc(X,y,250,a-.012*k,a+.012*k); g.fill();
+      }
+    }
+    for (let i = 0; i < 6; i++) {
+      const t = (now/8000 + i*.618)%1, px = X + Math.sin(i*12.9)*(25+110*t), py = y - t*200, r = .7+(i%3)*.3;
+      g.globalAlpha = .6*Math.sin(Math.PI*t)*power;
+      g.fillStyle = '#fff'; g.shadowColor = '#4bb4f5'; g.shadowBlur = 6; g.beginPath(); g.arc(px,py,r,0,7); g.fill(); g.shadowBlur = 0;
+    }
+    g.globalAlpha = 1;
+  };
+  const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const st = books[key] ||= {from:prev, to:prev, cur:prev, o:+(prev>0), sh:+(prev>=1), t0:-1e9, wait:0};
+  let last = performance.now();
+  const frame = now => {
+    if (f !== st.to) { // start from whatever is on screen right now
+      st.wait = st.sh > 0 && f < 1 ? 1200 : st.o < 1 ? 700 : 0;
+      st.from = st.cur; st.to = f; st.t0 = now;
+    }
+    const step = still ? 1 : Math.min(50, Math.max(0, now-last))/1500; last = now;
+    const toward = (v, goal) => v < goal ? Math.min(goal, v+step) : Math.max(goal, v-step);
+    const age = still ? 1e9 : now - st.t0 - st.wait;
+    st.cur = mix(st.from, st.to, ease(clamp(age/1500)));
+    // cover opens first; it only swings shut once the last pages have landed
+    if (st.sh === 0) st.o = toward(st.o, +(f > 0 || st.cur > .002));
+    if (st.o === 1) st.sh = toward(st.sh, +(f >= 1 && (still || age > 1100)));
+    const o = ease(st.o), sh = ease(st.sh), cur = st.cur, m = geometry(o, sh);
+    g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,360,384); g.translate(0,UP);
+    light(still ? 2000 : now, .3 + .7*o*(1-sh));
+    const leftA = Math.PI*(1-sh), rightA = Math.PI*(1-o);
+    stack(m, -1, 0, 1-cur); stack(m, 1, 1-cur, 1);
+        if (st.from !== st.to) for (let i = 0; i < 3; i++) {
+      const t = (age - i*220)/1100;
+      if (t > 0 && t < 1) sheet(m, t, cur, st.to > st.from);
+    }
+    if (sh > 0) cover(m.B, 0); else cover(m.A, Math.PI);
+    slab(m.A, m.B);
+    if (sh > 0) cover(m.A, leftA); else cover(m.B, rightA);
+    bookmark(m.root(1-cur), still ? 0 : Math.sin(now/1400)*1.5);
+    if (cv.isConnected && !(still && now > last+1)) requestAnimationFrame(frame);
+  };
+  frame(last);
+}
+const addDays = (date, k) => new Date(Date.parse(date) + k*864e5).toISOString().slice(0,10);
+function pretty(date){
+  const d = new Date(date), n = d.getUTCDate(), end = n%10===1&&n!==11 ? 'st' : n%10===2&&n!==12 ? 'nd' : n%10===3&&n!==13 ? 'rd' : 'th';
+  return d.toLocaleString('en-US',{month:'long', timeZone:'UTC'}) + ' ' + n + end;
+}
+// picks exactly one message: highest priority rule that fits right now
+function pickNote(rules, c){
+  const t = new Date().toTimeString().slice(0,5);
+  const fits = r => !(r.only_unread && c.readToday)
+    && (!r.time_from || t >= r.time_from.slice(0,5)) && (!r.time_to || t < r.time_to.slice(0,5))
+    && ({time:true, yesterday:c.missed >= 1, missed:c.missed >= (r.value||2), percent:c.pct >= r.value && c.pct < r.value+2, streak:c.streak === r.value, start:!c.begun})[r.kind];
+  let list = rules.filter(fits).sort((a,b) => b.priority-a.priority || b.id-a.id);
+  if (!c.begun) list = list.filter(r => r.kind === 'start'); // the start reminder comes first
+  const text = list[0]?.body || (!c.begun && c.startBy ? (ymd() <= c.startBy ? 'Start before {date}' : 'Your start date was {date}. Start today!') : '');
+  return text.replace('{date}', c.startBy ? pretty(c.startBy) : '').replace('{days}', c.missed).replace('{streak}', c.streak).replace('{percent}', c.pct);
+}
+let noteTimer;
+
+const colors = ['#d9480f','#2b8a3e','#1971c2','#9c36b5','#c2255c','#0b7285','#e67700'];
+const avatar = id => `<svg class="av" viewBox="0 0 36 36" style="background:${colors[[...id].reduce((a,c)=>a+c.charCodeAt(0),0)%7]}"><circle cx="18" cy="13" r="6"/><path d="M7 31c0-15 22-15 22 0z"/></svg>`;
+
+async function home(){
+  const s = await stats(me.id); enr = s.e; days = s.d;
+  if (!enr) {
+    const {open, text} = await openPlans(); swipe = () => {};
+    view.innerHTML = `<h1>${pretty(ymd())}</h1><div class="note">${text}</div>${open.length?'<button id="pick">Choose your plan</button>':''}<div class="verse"></div><div class="scene">${bible(0, 0)}</div>`;
+    if (open.length) { $('#pick').onclick = () => choose(open); if (!asked) choose(open); asked = true; }
+    return;
+  }
+  const startDay = enr.start_date, since = dayNum(startDay, ymd()) + 1;
+  const base = Math.max(1, Math.min(since, days.length)), n = base + offset, early = since < 1;
+  const read = d => d.passages.every(p => s.done.some(r => r.day === d.day && r.passage === p));
+  let missed = 0; for (let k = Math.min(since-1, days.length); k >= 1 && s.done.length; k--) { const d = days.find(x => x.day === k); if (!d || read(d)) break; missed++; }
+  const todays = days.find(d => d.day === since), rules = await q(db.from('messages').select());
+  const ctx = {begun:s.done.length > 0, startBy:null, missed, pct:s.pct, streak:s.streak, readToday:!!todays && read(todays)};
+  const list = days.find(d => d.day === n)?.passages || [];
+  const v = (await q(db.from('verses').select().lte('show_on', ymd()).order('show_on',{ascending:false}).limit(1)))[0] || {body:'Seek ye first the kingdom of God', ref:'Matthew 6:33'};
+    view.classList.remove('in'); view.innerHTML = `<h1>${pretty(addDays(startDay, n-1))} Reading:</h1>
+  <div class="note" id="note" hidden></div>
+  ${list.map((p,i) => `<div class="card"><button data-c="${i}">${esc(p)}</button><input type="checkbox" data-i="${i}" aria-label="Mark ${esc(p)} read" ${early?'disabled':''} ${s.done.some(r=>r.day===n&&r.passage===p)?'checked':''}></div>`).join('')}
+  <blockquote class="verse">“${esc(v.body)}”<cite>- ${esc(v.ref)}</cite></blockquote>
+  <div class="scene">${bible(s.f, lastF)}<b>You are ${s.pct}% complete</b><small>${s.streak} day${s.streak===1?'':'s'} straight</small>${s.f>=1?'<button id="new">Choose your next plan</button>':''}</div>`;
+  lastF = s.f;
+  const showNote = () => { const el = $('#note'); if (!el) return clearInterval(noteTimer); el.textContent = pickNote(rules, ctx); el.hidden = !el.textContent; };
+  clearInterval(noteTimer); noteTimer = setInterval(showNote, 30000); showNote();
+  swipe = step => { const m = n + step; if (m >= 1 && m <= base) { offset += step; home().then(enter); } };
+  if (s.f >= 1) $('#new').onclick = async () => { const {open, text} = await openPlans(); open.length ? choose(open) : alert(text); };
+  view.querySelectorAll('[data-c]').forEach(b => b.onclick = () => feed(list[b.dataset.c]));
+  view.querySelectorAll('[data-i]').forEach(b => b.onchange = async () => {
+    const row = {user_id:me.id, plan_id:enr.plan_id, day:n, passage:list[b.dataset.i]};
+    await q(b.checked ? db.from('progress').upsert({...row, done_on:ymd()}) : db.from('progress').delete().match(row));
+    home();
+  });
+}
+
+const loadMsgs = () => q(db.from('comments').select('*, profiles(username)').order('created_at',{ascending:false}).limit(500));
+const bubble = (c, extra='', cls='') => `<div class="msg ${cls}"><button class="link" data-u="${c.user_id}" data-n="${esc(c.profiles.username)}" aria-label="Profile">${avatar(c.user_id)}</button><div data-t="${c.id}"><small>${esc(c.profiles.username)}, ${esc(c.passage)}</small>${esc(c.body)}${extra}</div></div>`;
+function enter(){ view.classList.remove('in'); void view.offsetWidth; view.classList.add('in'); view.scrollTop = 0; }
+function wire(passage, parent, again){
+  view.querySelectorAll('[data-u]').forEach(b => b.onclick = () => profile(b.dataset.u, b.dataset.n));
+  $('#post').onclick = async () => { const body = $('#t').value.trim(); if (!body) return; $('#post').disabled = true; await q(db.from('comments').insert({passage, body, parent_id:parent})); again(); };
+}
+const composer = hint => `<div class="bar"><input id="t" maxlength="1000" placeholder="${hint}"><button id="post">Send</button></div>`;
+
+async function feed(passage = null){
+  const rows = await loadMsgs(), replies = id => rows.filter(r => r.parent_id === id);
+  const roots = rows.filter(r => !r.parent_id && (!passage || r.passage === passage)).sort((a,b) => (replies(b.id)[0]||b).created_at.localeCompare((replies(a.id)[0]||a).created_at));
+  view.innerHTML = (passage ? '<button class="link" id="back">Back</button>' : '') + `<h1>${esc(passage || 'Community')}</h1>` + composer('Start a thread') +
+    (roots.map(c => bubble(c, `<small>${replies(c.id).length} replies, tap to open</small>`)).join('') || '<p>No messages yet. Say something first.</p>');
+  wire(passage || 'General', null, () => feed(passage));
+  if (passage) $('#back').onclick = () => show('home');
+  view.querySelectorAll('[data-t]').forEach(b => b.onclick = () => thread(+b.dataset.t, passage));
+  enter();
+}
+
+async function thread(id, from){
+  const rows = await loadMsgs(), root = rows.find(r => r.id === id);
+  if (!root) return feed(from);
+  const del = c => c.user_id===me.id||me.is_admin ? `<button class="link" style="color:#fff" data-d="${c.id}">Delete</button>` : '';
+  view.innerHTML = `<button class="link" id="back">Back</button>` + bubble(root, del(root)) + rows.filter(r => r.parent_id===id).reverse().map(c => bubble(c, del(c), 'reply')).join('') + composer('Reply');
+  wire(root.passage, id, () => thread(id, from));
+  $('#back').onclick = () => feed(from);
+  view.querySelectorAll('[data-d]').forEach(b => b.onclick = async () => { await q(db.from('comments').delete().eq('id', b.dataset.d)); thread(id, from); });
+  enter();
+}
+const friends = () => feed();
+
+async function profile(uid, name){
+  const s = await stats(uid), recent = {};
+  s.rows.forEach(r => (recent[r.done_on] ||= []).push(r.passage));
+  view.innerHTML = `<button class="link" id="back">Back</button><h1>${avatar(uid)} ${esc(name)}</h1><p>Plan: <b>${s.e ? esc(s.e.plans.name) : 'none yet'}</b></p>
+  <meter max="100" value="${s.pct}"></meter><p>${s.pct}% complete, ${s.streak} days straight</p><p>Total: ${s.rows.length} readings on ${Object.keys(recent).length} days</p><h2>Recent days</h2>` +
+  Object.entries(recent).slice(0,7).map(([d,p]) => `<div class="c"><b>${d}</b><br>${p.map(esc).join(', ')}</div>`).join('');
+  $('#back').onclick = () => show('friends');
+}
+
+async function settings(){
+  view.innerHTML = `<h1>Settings</h1><p>Signed in as <b>${esc(me.username)}</b></p><button id="plan">Your plan</button><button id="mine">My progress</button><button id="out">Log out</button>`;
+  $('#plan').onclick = async () => { const s = await stats(me.id); if (!s.e) return show('home'); planView(await q(db.from('plans').select().eq('id', s.e.plan_id).single())); };
+  $('#mine').onclick = () => profile(me.id, me.username);
+  $('#out').onclick = async () => { await db.auth.signOut(); tab='home'; offset=0; lastF=null; asked=false; delete books.home; delete books.test; authScreen(); };
+  if (!me.is_admin) return;
+  const plans = await q(db.from('plans').select().order('name'));
+  view.insertAdjacentHTML('beforeend', `<h2>Test the Bible</h2><label>Day <b id="dv">0</b> of 365<input id="day" type="range" max="365" value="0"></label><label>Skipped days <b id="sv">0</b><input id="skip" type="range" max="365" value="0"></label><div class="scene" id="test"></div><h2>Add or edit a plan</h2><select id="ps"><option value="">New plan</option>${plans.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>
+  <input id="pn" placeholder="Plan name"><label>Sign-ups open<input id="pd" type="date"></label><label>Sign-ups close<input id="pb" type="date"></label><textarea id="pe" rows="3" placeholder="Description"></textarea><textarea id="pr" rows="3" placeholder="Resources, one per line: title | author | https://link"></textarea><input id="pf" type="file" accept=".txt,.csv"><textarea id="pt" rows="8" placeholder="Line 1 is day 1. Split passages with ;&#10;Genesis 1-3; Psalm 1"></textarea><button id="save">Save plan</button>
+  <h2>Verses by date</h2><input id="vf" type="file" accept=".txt,.csv"><textarea id="vt" rows="6" placeholder="2027-01-01 | verse text | reference"></textarea><button id="vs">Save verses</button>`);
+  const kinds = {time:'Time of day', yesterday:'Missed yesterday', missed:'Missed several days', percent:'Percent milestone', streak:'Streak milestone', start:'Plan not started'};
+  const rules = await q(db.from('messages').select().order('priority',{ascending:false}));
+  view.insertAdjacentHTML('beforeend', `<h2>Messages</h2><select id="mk">${Object.entries(kinds).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select>
+  <textarea id="mb" rows="2" placeholder="Message. You can use {date} {days} {streak} {percent}"></textarea>
+  <div class="row"><label>From<input id="mf" type="time"></label><label>Until<input id="mt" type="time"></label></div>
+  <input id="mv" type="number" placeholder="Number (days missed, percent or streak)"><input id="mp" type="number" placeholder="Priority (higher wins)">
+  <label><input id="mu" type="checkbox" style="width:auto"> Only if today is unread</label><button id="ms">Save message</button>` +
+  rules.map((r,i) => `<div class="c row"><span><b>${kinds[r.kind]}</b> ${esc(r.body)}</span><button class="link" data-e="${i}">Edit</button><button class="link" data-r="${i}">Delete</button></div>`).join(''));
+  let editing = null;
+  view.querySelectorAll('[data-e]').forEach(b => b.onclick = () => { const r = rules[b.dataset.e]; editing = r.id;
+    for (const [id,v] of [['#mk',r.kind],['#mb',r.body],['#mf',r.time_from],['#mt',r.time_to],['#mv',r.value],['#mp',r.priority]]) $(id).value = v ?? '';
+    $('#mu').checked = r.only_unread; $('#mb').focus(); });
+  view.querySelectorAll('[data-r]').forEach(b => b.onclick = async () => { await q(db.from('messages').delete().eq('id', rules[b.dataset.r].id)); settings(); });
+  $('#ms').onclick = async () => {
+    const kind = $('#mk').value, body = $('#mb').value.trim(), value = $('#mv').value === '' ? null : +$('#mv').value;
+    if (!body || (['percent','streak'].includes(kind) && value === null)) return alert('Add a message, plus a number for milestones.');
+    const row = {kind, body, value, time_from:$('#mf').value || null, time_to:$('#mt').value || null, priority:+$('#mp').value || 1, only_unread:$('#mu').checked};
+    await q(editing ? db.from('messages').update(row).eq('id', editing) : db.from('messages').insert(row)); settings();
+  };
+  let prev = 0;
+  const test = () => { const d = +$('#day').value; $('#skip').max = d; const k = +$('#skip').value, f = (d-k)/365; $('#dv').textContent = d; $('#sv').textContent = k;
+    $('#test').innerHTML = bible(f, prev, 'test') + `<b>${Math.floor(f*100)}% complete</b>${d-k} days read`; prev = f; };
+  $('#day').onchange = $('#skip').onchange = test; test();
+  for (const [f,t] of [['#pf','#pt'],['#vf','#vt']]) $(f).onchange = async e => $(t).value = await e.target.files[0].text();
+  const lines = id => $(id).value.split('\n').map(l => l.trim()).filter(Boolean);
+  $('#ps').onchange = async () => {
+    const id = $('#ps').value;
+    const plan = plans.find(p => p.id == id); $('#pn').value = plan?.name || ''; $('#pd').value = plan?.start_date || ''; $('#pb').value = plan?.start_by || ''; $('#pe').value = plan?.description || ''; $('#pr').value = (plan?.resources || []).map(r => [r.title, r.author, r.url].join(' | ')).join('\n');
+    $('#pt').value = id ? (await all(() => db.from('plan_days').select().eq('plan_id', id).order('day'))).map(d => d.passages.join('; ')).join('\n') : '';
+  };
+  $('#save').onclick = async () => {
+    const list = lines('#pt').map(l => [...new Set(l.split(';').map(x=>x.trim()).filter(Boolean))]), name = $('#pn').value.trim();
+    if (!name || !list.length) return alert('Add a name and readings.');
+    const resources = lines('#pr').map(l => { const [title, author, url] = l.split('|').map(x=>x.trim()); return {title, author, url}; });
+    if (resources.some(r => !/^https?:\/\//.test(r.url))) return alert('Each resource needs: title | author | https://link');
+    const info = {name, start_date:$('#pd').value || null, resources, description:$('#pe').value.trim(), start_by:$('#pb').value || null};
+    let id = $('#ps').value;
+    if (id) await q(db.from('plans').update(info).eq('id', id)); else id = (await q(db.from('plans').insert(info).select().single())).id;
+    await q(db.from('plan_days').upsert(list.map((passages,i) => ({plan_id:id, day:i+1, passages}))));
+    await q(db.from('plan_days').delete().eq('plan_id', id).gt('day', list.length));
+    alert(`Saved ${list.length} days.`); settings();
+  };
+  $('#vs').onclick = async () => {
+    const list = lines('#vt').map(l => { const [show_on, body, ref] = l.split('|').map(x=>x.trim()); return {show_on, body, ref}; });
+    if (!list.length || list.some(v => !/^\d{4}-\d\d-\d\d$/.test(v.show_on) || !v.body || !v.ref)) return alert('Each line needs: YYYY-MM-DD | verse | reference');
+    await q(db.from('verses').upsert(list, {onConflict:'show_on'})); alert(`Saved ${list.length} verses.`);
+  };
+}
+
+const gear = 'M' + Array.from({length:32}, (_,i) => { const a = (i-.5)*Math.PI/16, r = i%4<2 ? 10 : 7.5; return `${12+r*Math.cos(a)} ${12+r*Math.sin(a)}`; }).join('L') + 'Z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0';
+const icons = {home:'M3 12 12 4l9 8M6 10v10h12V10', friends:'M15 8a3 3 0 1 1-6 0 3 3 0 1 1 6 0M7 19v-1a5 5 0 0 1 10 0v1ZM6.500 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0M21.500 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0M1 18c0-3 2-4 4.500-4M23 18c0-3-2-4-4.500-4', settings:gear};
+function show(t){
+  tab = t; closeSheet();
+  $('#nav').innerHTML = Object.entries(icons).map(([k,d]) => `<button class="${k===t?'on':''}" data-t="${k}" aria-label="${k}"><svg viewBox="0 0 24 24"><path d="${d}"/></svg></button>`).join('');
+  document.querySelectorAll('[data-t]').forEach(b => b.onclick = () => show(b.dataset.t));
+  ({home, friends, settings})[t]().then(enter);
+}
+let touch = null;
+view.addEventListener('touchstart', e => touch = e.touches.length === 1 && e.target.type !== 'range' ? [e.touches[0].clientX, e.touches[0].clientY] : null, {passive:true});
+view.addEventListener('touchend', e => {
+  if (!touch || tab !== 'home' || !$('#note')) return;
+  const dx = e.changedTouches[0].clientX - touch[0], dy = e.changedTouches[0].clientY - touch[1];
+  if (Math.abs(dx) > 60 && Math.abs(dx) > 1.5*Math.abs(dy)) swipe(dx > 0 ? -1 : 1);
+});
+document.addEventListener('keydown', e => { if (tab === 'home' && $('#note') && !$('#sheet')) ({ArrowLeft:() => swipe(-1), ArrowRight:() => swipe(1)})[e.key]?.(); });
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault(), {passive:false});
+start();
+</script>
+</body>
+</html>
